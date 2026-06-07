@@ -1,0 +1,17 @@
+board: rk3588-wuji-lubancat-5v2
+display_name: RK3588 Wuji LubanCat 5 V2
+soc: rk3588
+kernel_family: rk35xx-6.1.118
+kernel_dir: /home/jerry/lubancat-kernel-6.1.118
+compiler: rk35xx-aarch64-gnu
+arch: arm64
+defconfig: wuji_rk3588_lubancat_5v2_defconfig
+dts_dir: arch/arm64/boot/dts/wuji
+dts: rk3588-wuji-lubancat-5v2.dts
+dtb: rk3588-wuji-lubancat-5v2.dtb
+image_target: Image
+pack_mode: ubuntu_firmware_boot
+deploy_ip: 192.168.1.195
+notes:
+  - Current running DTB is rk3588-lubancat-5-v2.dtb; Wuji DTS still needs to be added.
+  - Wi-Fi7 driver and firmware should remain a version-locked package.

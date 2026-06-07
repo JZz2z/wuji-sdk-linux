@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+import argparse
+import pathlib
+import subprocess
+import sys
+
+
+SDK_ROOT = pathlib.Path(__file__).resolve().parents[1]
+BUILD = SDK_ROOT / "scripts" / "wujisdk-build"
+MENUCONFIG = SDK_ROOT / "scripts" / "wujisdk-menuconfig"
+SDK_CONFIG = SDK_ROOT / ".config"
+
+BOARD_SYMBOLS = {
+    "CONFIG_TARGET_RV1103_WUJI_PICO_PLUS": "rv1103-wuji-pico-plus",
+    "CONFIG_TARGET_RV1106_WUJI_PICO_PRO_MAX": "rv1106-wuji-pico-pro-max",
+    "CONFIG_TARGET_RK3576_WUJI_LUBANCAT_3IO": "rk3576-wuji-lubancat-3io",
+    "CONFIG_TARGET_RK3588_WUJI_LUBANCAT_5V2": "rk3588-wuji-lubancat-5v2",
+}
+
+DEFAULT_BOARD = "rv1103-wuji-pico-plus"
+
+
+def current_board(config_path=SDK_CONFIG):
+    path = pathlib.Path(config_path)
+    if not path.exists():
+        return DEFAULT_BOARD
+
+    for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = line.strip()
+        if not line.endswith("=y"):
+            continue
+        symbol = line.split("=", 1)[0]
+        if symbol in BOARD_SYMBOLS:
+            return BOARD_SYMBOLS[symbol]
+
+    return DEFAULT_BOARD
+
+
+def common_build_args(args):
+    out = []
+    for kernel in getattr(args, "discover_kernel", []) or []:
+        out.extend(["--discover-kernel", kernel])
+    kernel_dir = getattr(args, "kernel_dir", None)
+    if kernel_dir:
+        out.extend(["--kernel-dir", kernel_dir])
+    return out
+
+
+def run(cmd):
+    return subprocess.call(cmd)
+
+
+def command_list(args):
+    return run([str(BUILD), *common_build_args(args), "--list"])
+
+
+def command_plan(args):
+    board = args.board or current_board()
+    cmd = [
+        str(BUILD),
+        *common_build_args(args),
+        board,
+        "kernel",
+        "--dry-run",
+    ]
+    if args.json:
+        cmd.append("--json")
+    return run(cmd)
+
+
+def command_kernel(args):
+    board = args.board or current_board()
+    return run(
+        [
+            str(BUILD),
+            *common_build_args(args),
+            board,
+            "kernel",
+            "--jobs",
+            str(args.jobs),
+        ]
+    )
+
+
+def command_current_board(_args):
+    print(current_board())
+    return 0
+
+
+def command_menuconfig(_args):
+    return run([str(MENUCONFIG)])
+
+
+def add_common(parser):
+    parser.add_argument(
+        "--discover-kernel",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="discover board manifests from PATH/wuji/boards/*.yaml",
+    )
+    parser.add_argument("--kernel-dir", metavar="PATH", help="override selected board kernel_dir")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="wujisdk", description="Wuji SDK command line")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_list = sub.add_parser("list", help="list supported boards")
+    add_common(p_list)
+    p_list.set_defaults(func=command_list)
+
+    p_plan = sub.add_parser("plan", help="print kernel build plan; defaults to dry-run")
+    p_plan.add_argument("board", nargs="?", help="board name; defaults to SDK .config selection")
+    add_common(p_plan)
+    p_plan.add_argument("--json", action="store_true", help="print JSON plan")
+    p_plan.set_defaults(func=command_plan)
+
+    p_kernel = sub.add_parser("kernel", help="build kernel, dtbs, and modules")
+    p_kernel.add_argument("board", nargs="?", help="board name; defaults to SDK .config selection")
+    add_common(p_kernel)
+    p_kernel.add_argument("--jobs", type=int, default=1, help="parallel make jobs")
+    p_kernel.set_defaults(func=command_kernel)
+
+    p_current = sub.add_parser("current-board", help="print board selected by SDK .config")
+    p_current.set_defaults(func=command_current_board)
+
+    p_menu = sub.add_parser("menuconfig", help="open SDK Kconfig menu")
+    p_menu.set_defaults(func=command_menuconfig)
+
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

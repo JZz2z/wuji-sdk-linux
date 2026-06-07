@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SDK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if command -v menuconfig >/dev/null 2>&1; then
+  cd "${SDK_ROOT}"
+  KCONFIG_CONFIG="${SDK_ROOT}/.config" menuconfig "${SDK_ROOT}/Kconfig"
+elif python3 - <<'PY'
+import importlib.util
+raise SystemExit(0 if importlib.util.find_spec("menuconfig") else 1)
+PY
+then
+  cd "${SDK_ROOT}"
+  KCONFIG_CONFIG="${SDK_ROOT}/.config" python3 -m menuconfig "${SDK_ROOT}/Kconfig"
+else
+  echo "kconfiglib/menuconfig is not installed. Install with:"
+  echo "  pip3 install --user kconfiglib"
+  exit 1
+fi

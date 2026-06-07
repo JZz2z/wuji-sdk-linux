@@ -1,0 +1,375 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+
+
+SDK_ROOT = pathlib.Path(__file__).resolve().parents[1]
+BOARDS_DIR = SDK_ROOT / "boards"
+TOOLCHAINS_FILE = SDK_ROOT / "toolchains" / "toolchains.yaml"
+KERNEL_BOARD_MANIFEST_GLOBS = (
+    "wuji/boards/*.yaml",
+    "Documentation/wuji/boards/*.yaml",
+)
+
+
+def parse_scalar(value):
+    value = value.strip()
+    if value in ("", "null", "None"):
+        return ""
+    if value in ("true", "True"):
+        return True
+    if value in ("false", "False"):
+        return False
+    return value
+
+
+def parse_simple_yaml(path):
+    data = {}
+    stack = [(0, data)]
+    current_list_key = None
+
+    for raw_line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
+        if not raw_line.strip() or raw_line.lstrip().startswith("#"):
+            continue
+
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        line = raw_line.strip()
+
+        while stack and indent < stack[-1][0]:
+            stack.pop()
+        container = stack[-1][1]
+
+        if line.startswith("- "):
+            if current_list_key is None:
+                raise ValueError(f"List item without list key in {path}: {raw_line}")
+            container[current_list_key].append(parse_scalar(line[2:]))
+            continue
+
+        if ":" not in line:
+            raise ValueError(f"Unsupported YAML line in {path}: {raw_line}")
+
+        key, value = line.split(":", 1)
+        key = key.strip()
+        value = value.strip()
+
+        if value == "":
+            next_container = {}
+            container[key] = next_container
+            current_list_key = key
+            # A key followed by list items is converted lazily when the first
+            # list item is encountered by the explicit notes handling below.
+            if key == "notes":
+                container[key] = []
+                current_list_key = key
+            else:
+                stack.append((indent + 2, next_container))
+                current_list_key = None
+        else:
+            container[key] = parse_scalar(value)
+            current_list_key = None
+
+    return data
+
+
+def load_yaml(path):
+    try:
+        import yaml  # type: ignore
+
+        with pathlib.Path(path).open("r", encoding="utf-8") as f:
+            return yaml.safe_load(f)
+    except ModuleNotFoundError:
+        return parse_simple_yaml(path)
+
+
+def normalize_board_manifest(board, path, source, kernel_dir=None):
+    if not board or "board" not in board:
+        raise ValueError(f"Board file missing board key: {path}")
+    if kernel_dir and "kernel_dir" not in board:
+        board["kernel_dir"] = str(kernel_dir)
+    board["_file"] = str(path)
+    board["_source"] = source
+    return board
+
+
+def load_sdk_boards():
+    boards = {}
+    for path in sorted(BOARDS_DIR.glob("*.yaml")):
+        board = normalize_board_manifest(load_yaml(path), path, "sdk")
+        boards[board["board"]] = board
+    return boards
+
+
+def load_kernel_boards(kernel_dir):
+    kernel_dir = pathlib.Path(kernel_dir).resolve()
+    boards = {}
+    for pattern in KERNEL_BOARD_MANIFEST_GLOBS:
+        for path in sorted(kernel_dir.glob(pattern)):
+            board = normalize_board_manifest(load_yaml(path), path, "kernel", kernel_dir)
+            boards[board["board"]] = board
+    return boards
+
+
+def load_boards(discover_kernel_dirs=None):
+    boards = load_sdk_boards()
+    for kernel_dir in discover_kernel_dirs or []:
+        boards.update(load_kernel_boards(kernel_dir))
+    return boards
+
+
+def load_toolchains():
+    data = load_yaml(TOOLCHAINS_FILE)
+    if not data or "toolchains" not in data:
+        raise ValueError(f"Toolchain file missing toolchains key: {TOOLCHAINS_FILE}")
+    return data["toolchains"]
+
+
+def resolve_compiler(toolchain):
+    configured_gcc = pathlib.Path(toolchain.get("gcc", ""))
+    if configured_gcc.is_file():
+        return str(configured_gcc)
+    resolved = shutil.which(toolchain["cross_compile"] + "gcc")
+    return resolved or ""
+
+
+def git_commit(path):
+    if not pathlib.Path(path).exists():
+        return "missing"
+    try:
+        return subprocess.check_output(
+            ["git", "-C", path, "rev-parse", "--short", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except Exception:
+        return "unknown"
+
+
+def kernel_version(path):
+    if not pathlib.Path(path).exists():
+        return "missing"
+    try:
+        return subprocess.check_output(
+            ["make", "-s", "-C", path, "kernelversion"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except Exception:
+        return "unknown"
+
+
+def build_plan(board, toolchain):
+    out_dir = SDK_ROOT / "out" / board["board"]
+    build_dir = out_dir / "build"
+    modules_dir = out_dir / "modules"
+    kernel_dir = pathlib.Path(board["kernel_dir"])
+    defconfig_source = kernel_dir / "arch" / board["arch"] / "configs" / board["defconfig"]
+    dts_source = kernel_dir / board["dts_dir"] / board["dts"]
+    image_path = build_dir / "arch" / board["arch"] / "boot" / board["image_target"]
+    if board["arch"] == "arm64":
+        image_path = build_dir / "arch" / "arm64" / "boot" / board["image_target"]
+    elif board["arch"] == "arm":
+        image_path = build_dir / "arch" / "arm" / "boot" / board["image_target"]
+
+    dtb_path = build_dir / board["dts_dir"] / board["dtb"]
+
+    compiler_resolved_gcc = resolve_compiler(toolchain)
+    compiler_ready = bool(compiler_resolved_gcc)
+    compiler_name = board.get("compiler", board.get("toolchain", ""))
+
+    return {
+        "board": board["board"],
+        "display_name": board.get("display_name", board["board"]),
+        "soc": board["soc"],
+        "kernel_family": board["kernel_family"],
+        "board_manifest": board.get("_file", ""),
+        "board_source": board.get("_source", ""),
+        "kernel_dir": board["kernel_dir"],
+        "kernel_commit": git_commit(board["kernel_dir"]),
+        "kernel_version": kernel_version(board["kernel_dir"]),
+        "arch": board["arch"],
+        "compiler": compiler_name,
+        "compiler_owner": toolchain.get("owner", ""),
+        "compiler_gcc_configured": toolchain.get("gcc", ""),
+        "compiler_gcc_resolved": compiler_resolved_gcc,
+        "compiler_ready": compiler_ready,
+        "compiler_path": toolchain.get("path", ""),
+        "cross_compile": toolchain["cross_compile"],
+        "defconfig": board["defconfig"],
+        "defconfig_source": str(defconfig_source),
+        "defconfig_exists": defconfig_source.is_file(),
+        "dts": board["dts"],
+        "dts_source": str(dts_source),
+        "dts_exists": dts_source.is_file(),
+        "dtb": board["dtb"],
+        "dts_dir": board["dts_dir"],
+        "image_target": board["image_target"],
+        "pack_mode": board["pack_mode"],
+        "deploy_ip": board.get("deploy_ip", ""),
+        "out_dir": str(out_dir),
+        "build_dir": str(build_dir),
+        "modules_install_dir": str(modules_dir),
+        "image_output": str(image_path),
+        "dtb_output": str(dtb_path),
+        "manifest": str(out_dir / "manifest.json"),
+    }
+
+
+def validate_plan(plan, require_compiler):
+    errors = []
+    if not pathlib.Path(plan["kernel_dir"]).is_dir():
+        errors.append(f"missing kernel_dir: {plan['kernel_dir']}")
+    if require_compiler and not plan["compiler_ready"]:
+        errors.append(f"missing compiler gcc: {plan['compiler_gcc_configured']}")
+    return errors
+
+
+def print_plan(plan, as_json=False):
+    if as_json:
+        print(json.dumps(plan, indent=2, sort_keys=True))
+        return
+
+    print(f"BOARD={plan['board']}")
+    print(f"DISPLAY_NAME={plan['display_name']}")
+    print(f"SOC={plan['soc']}")
+    print(f"KERNEL_FAMILY={plan['kernel_family']}")
+    print(f"BOARD_SOURCE={plan['board_source']}")
+    print(f"BOARD_MANIFEST={plan['board_manifest']}")
+    print(f"KERNEL_DIR={plan['kernel_dir']}")
+    print(f"KERNEL_COMMIT={plan['kernel_commit']}")
+    print(f"KERNEL_VERSION={plan['kernel_version']}")
+    print(f"ARCH={plan['arch']}")
+    print(f"COMPILER={plan['compiler']}")
+    print(f"COMPILER_OWNER={plan['compiler_owner']}")
+    print(f"COMPILER_GCC_CONFIGURED={plan['compiler_gcc_configured']}")
+    print(f"COMPILER_GCC_RESOLVED={plan['compiler_gcc_resolved']}")
+    print(f"COMPILER_READY={str(plan['compiler_ready']).lower()}")
+    print(f"COMPILER_PATH={plan['compiler_path']}")
+    print(f"CROSS_COMPILE={plan['cross_compile']}")
+    print(f"DEFCONFIG={plan['defconfig']}")
+    print(f"DEFCONFIG_SOURCE={plan['defconfig_source']}")
+    print(f"DEFCONFIG_EXISTS={str(plan['defconfig_exists']).lower()}")
+    print(f"DTS={plan['dts']}")
+    print(f"DTS_SOURCE={plan['dts_source']}")
+    print(f"DTS_EXISTS={str(plan['dts_exists']).lower()}")
+    print(f"DTB={plan['dtb']}")
+    print(f"DTS_DIR={plan['dts_dir']}")
+    print(f"IMAGE_TARGET={plan['image_target']}")
+    print(f"PACK_MODE={plan['pack_mode']}")
+    print(f"DEPLOY_IP={plan['deploy_ip']}")
+    print(f"OUT_DIR={plan['out_dir']}")
+    print(f"BUILD_DIR={plan['build_dir']}")
+    print(f"MODULES_INSTALL_DIR={plan['modules_install_dir']}")
+    print(f"IMAGE_OUTPUT={plan['image_output']}")
+    print(f"DTB_OUTPUT={plan['dtb_output']}")
+    print(f"MANIFEST={plan['manifest']}")
+
+
+def write_manifest(plan):
+    out_dir = pathlib.Path(plan["out_dir"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pathlib.Path(plan["manifest"]).write_text(
+        json.dumps(plan, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+
+def run_kernel_build(plan, jobs):
+    env = os.environ.copy()
+    path = plan["compiler_path"]
+    if path:
+        env["PATH"] = path + os.pathsep + env.get("PATH", "")
+    env["ARCH"] = plan["arch"]
+    env["CROSS_COMPILE"] = plan["cross_compile"]
+
+    build_dir = pathlib.Path(plan["build_dir"])
+    build_dir.mkdir(parents=True, exist_ok=True)
+
+    base = [
+        "make",
+        "-C",
+        plan["kernel_dir"],
+        f"O={build_dir}",
+        f"ARCH={plan['arch']}",
+        f"CROSS_COMPILE={plan['cross_compile']}",
+    ]
+
+    subprocess.check_call(base + [plan["defconfig"]], env=env)
+    subprocess.check_call(base + [f"-j{jobs}", plan["image_target"], "dtbs", "modules"], env=env)
+    subprocess.check_call(
+        base + [f"INSTALL_MOD_PATH={plan['modules_install_dir']}", "modules_install"],
+        env=env,
+    )
+    write_manifest(plan)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Wuji SDK build orchestrator")
+    parser.add_argument("board", nargs="?", help="Board name")
+    parser.add_argument("target", nargs="?", default="kernel", choices=["kernel"])
+    parser.add_argument("--list", action="store_true", help="List supported boards")
+    parser.add_argument(
+        "--discover-kernel",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="Discover board manifests from PATH/wuji/boards/*.yaml",
+    )
+    parser.add_argument(
+        "--kernel-dir",
+        metavar="PATH",
+        help="Override selected board kernel_dir for this invocation",
+    )
+    parser.add_argument("--dry-run", action="store_true", help="Print build plan without building")
+    parser.add_argument("--json", action="store_true", help="Print build plan as JSON")
+    parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    args = parser.parse_args(argv)
+
+    boards = load_boards(args.discover_kernel)
+    toolchains = load_toolchains()
+
+    if args.list:
+        for name in sorted(boards):
+            print(name)
+        return 0
+
+    if not args.board:
+        parser.error("board is required unless --list is used")
+
+    if args.board not in boards:
+        print(f"Unknown board: {args.board}", file=sys.stderr)
+        print("Known boards:", file=sys.stderr)
+        for name in sorted(boards):
+            print(f"  {name}", file=sys.stderr)
+        return 2
+
+    board = boards[args.board]
+    if args.kernel_dir:
+        board = dict(board)
+        board["kernel_dir"] = str(pathlib.Path(args.kernel_dir).resolve())
+    compiler = board.get("compiler", board.get("toolchain", ""))
+    if compiler not in toolchains:
+        print(f"Unknown compiler {compiler} for {args.board}", file=sys.stderr)
+        return 2
+
+    plan = build_plan(board, toolchains[compiler])
+    errors = validate_plan(plan, require_compiler=not args.dry_run)
+    if errors:
+        for error in errors:
+            print(f"ERROR: {error}", file=sys.stderr)
+        return 3
+
+    if args.dry_run:
+        print_plan(plan, args.json)
+        return 0
+
+    run_kernel_build(plan, args.jobs)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

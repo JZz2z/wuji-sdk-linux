@@ -1,0 +1,18 @@
+board: rv1106-wuji-pico-pro-max
+display_name: RV1106 Wuji Pico Pro Max
+soc: rv1106
+kernel_family: rv11xx-5.10.160
+kernel_dir: /home/jerry/luckfox-pico/sysdrv/source/kernel
+compiler: rv11xx-gcc830
+arch: arm
+defconfig: wuji_rv1106_pico_pro_max_defconfig
+dts_dir: arch/arm/boot/dts/wuji
+dts: rv1106g-wuji-pico-pro-max.dts
+dtb: rv1106g-wuji-pico-pro-max.dtb
+image_target: zImage
+pack_mode: luckfox_boot_img
+deploy_ip: 192.168.1.44
+notes:
+  - Current upstream reference is Luckfox RV1106 Pico Pro Max.
+  - Final defconfig and Wuji DTS still need to be added to the kernel tree.
+  - Compiler is a Wuji-managed profile, not the Luckfox SDK private path.

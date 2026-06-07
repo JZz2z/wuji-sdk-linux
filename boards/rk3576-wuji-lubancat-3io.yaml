@@ -1,0 +1,17 @@
+board: rk3576-wuji-lubancat-3io
+display_name: RK3576 Wuji LubanCat 3IO
+soc: rk3576
+kernel_family: rk35xx-6.1.118
+kernel_dir: /home/jerry/lubancat-kernel-6.1.118
+compiler: rk35xx-aarch64-gnu
+arch: arm64
+defconfig: wuji_rk3576_lubancat_3io_defconfig
+dts_dir: arch/arm64/boot/dts/wuji
+dts: rk3576-wuji-lubancat-3io.dts
+dtb: rk3576-wuji-lubancat-3io.dtb
+image_target: Image
+pack_mode: extlinux_boot
+deploy_ip: 192.168.1.77
+notes:
+  - Runtime reference board also exists at 192.168.1.99.
+  - Current running DTB is rk3576-lubancat-3io.dtb; Wuji DTS still needs to be added.

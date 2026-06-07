@@ -1,0 +1,15 @@
+toolchains:
+  rv11xx-gcc830:
+    arch: arm
+    cross_compile: arm-rockchip830-linux-uclibcgnueabihf-
+    path: /opt/wuji/toolchains/rv11xx-gcc830/bin
+    gcc: /opt/wuji/toolchains/rv11xx-gcc830/bin/arm-rockchip830-linux-uclibcgnueabihf-gcc
+    owner: wuji
+    note: Kernel compiler/binutils profile only.
+  rk35xx-aarch64-gnu:
+    arch: arm64
+    cross_compile: aarch64-linux-gnu-
+    path: /usr/bin
+    gcc: /usr/bin/aarch64-linux-gnu-gcc
+    owner: system
+    note: Kernel compiler/binutils profile only.

@@ -1,0 +1,36 @@
+mainmenu "Wuji SDK"
+
+choice
+    prompt "Target board"
+    default TARGET_RV1103_WUJI_PICO_PLUS
+
+config TARGET_RV1103_WUJI_PICO_PLUS
+    bool "RV1103 Wuji Pico Plus"
+
+config TARGET_RV1106_WUJI_PICO_PRO_MAX
+    bool "RV1106 Wuji Pico Pro Max"
+
+config TARGET_RK3576_WUJI_LUBANCAT_3IO
+    bool "RK3576 Wuji LubanCat 3IO"
+
+config TARGET_RK3588_WUJI_LUBANCAT_5V2
+    bool "RK3588 Wuji LubanCat 5 V2"
+
+endchoice
+
+config TOOLCHAIN_AUTO
+    bool "Auto select toolchain"
+    default y
+
+config BUILD_KERNEL
+    bool "Build kernel image"
+    default y
+
+config BUILD_DTBS
+    bool "Build device trees"
+    default y
+
+config BUILD_MODULES
+    bool "Build kernel modules"
+    default y
+

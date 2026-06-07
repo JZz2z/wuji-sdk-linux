@@ -1,0 +1,18 @@
+board: rv1103-wuji-pico-plus
+display_name: RV1103 Wuji Pico Plus
+soc: rv1103
+kernel_family: rv11xx-5.10.160
+kernel_dir: /home/jerry/luckfox-pico/sysdrv/source/kernel
+compiler: rv11xx-gcc830
+arch: arm
+defconfig: wuji_rv1103_pico_plus_defconfig
+dts_dir: arch/arm/boot/dts/wuji
+dts: rv1103g-wuji-pico-plus.dts
+dtb: rv1103g-wuji-pico-plus.dtb
+image_target: zImage
+pack_mode: luckfox_boot_img
+deploy_ip: 192.168.1.55
+notes:
+  - Current upstream reference is Luckfox RV1103 Pico Plus.
+  - Final defconfig and Wuji DTS still need to be added to the kernel tree.
+  - Compiler is a Wuji-managed profile, not the Luckfox SDK private path.
