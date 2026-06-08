@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 import argparse
+import ast
 import pathlib
+import shlex
 import subprocess
-import sys
 
 
 SDK_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -19,31 +20,136 @@ BOARD_SYMBOLS = {
 
 DEFAULT_BOARD = "rv1103-wuji-pico-plus"
 
+DEFAULT_CONFIG = {
+    "CONFIG_KERNEL_DIR": "",
+    "CONFIG_DISCOVER_KERNEL": "",
+    "CONFIG_JOBS": 0,
+    "CONFIG_BUILD_IMAGE": True,
+    "CONFIG_BUILD_DTBS": True,
+    "CONFIG_BUILD_MODULES": True,
+    "CONFIG_PLAN_JSON": False,
+}
 
-def current_board(config_path=SDK_CONFIG):
+
+def parse_config_value(value):
+    value = value.strip()
+    if value == "y":
+        return True
+    if value == "n":
+        return False
+    if value.startswith('"') and value.endswith('"'):
+        try:
+            return ast.literal_eval(value)
+        except (SyntaxError, ValueError):
+            return value[1:-1]
+    try:
+        return int(value)
+    except ValueError:
+        return value
+
+
+def parse_sdk_config(config_path=SDK_CONFIG):
+    config = dict(DEFAULT_CONFIG)
     path = pathlib.Path(config_path)
     if not path.exists():
-        return DEFAULT_BOARD
+        return config
 
-    for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
-        line = line.strip()
-        if not line.endswith("=y"):
+    for raw_line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw_line.strip()
+        if not line:
             continue
-        symbol = line.split("=", 1)[0]
-        if symbol in BOARD_SYMBOLS:
-            return BOARD_SYMBOLS[symbol]
+        if line.startswith("# CONFIG_") and line.endswith(" is not set"):
+            symbol = line[2 : -len(" is not set")]
+            config[symbol] = False
+            continue
+        if not line.startswith("CONFIG_") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        config[key] = parse_config_value(value)
+
+    return config
+
+
+def config_bool(config, symbol, default=False):
+    value = config.get(symbol, default)
+    if isinstance(value, bool):
+        return value
+    return str(value).lower() in ("1", "true", "y", "yes", "on")
+
+
+def config_int(config, symbol, default=0):
+    value = config.get(symbol, default)
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def config_str(config, symbol, default=""):
+    value = config.get(symbol, default)
+    if value is True or value is False or value is None:
+        return default
+    return str(value)
+
+
+def current_board(config=None):
+    config = config or parse_sdk_config()
+    for symbol, board in BOARD_SYMBOLS.items():
+        if config_bool(config, symbol):
+            return board
 
     return DEFAULT_BOARD
 
 
-def common_build_args(args):
+def split_config_paths(value):
+    value = value.strip()
+    if not value:
+        return []
+    return shlex.split(value)
+
+
+def common_build_args(args, config):
     out = []
-    for kernel in getattr(args, "discover_kernel", []) or []:
+    discover_kernel = getattr(args, "discover_kernel", None)
+    if discover_kernel is None:
+        discover_kernel = split_config_paths(config_str(config, "CONFIG_DISCOVER_KERNEL"))
+    for kernel in discover_kernel or []:
         out.extend(["--discover-kernel", kernel])
+
     kernel_dir = getattr(args, "kernel_dir", None)
+    if kernel_dir is None:
+        kernel_dir = config_str(config, "CONFIG_KERNEL_DIR") or None
     if kernel_dir:
         out.extend(["--kernel-dir", kernel_dir])
     return out
+
+
+def build_component_args(args, config):
+    out = []
+    mapping = (
+        ("build_image", "CONFIG_BUILD_IMAGE", "build-image"),
+        ("build_dtbs", "CONFIG_BUILD_DTBS", "build-dtbs"),
+        ("build_modules", "CONFIG_BUILD_MODULES", "build-modules"),
+    )
+    for attr, symbol, flag in mapping:
+        value = getattr(args, attr, None)
+        if value is None:
+            value = config_bool(config, symbol, True)
+        out.append(f"--{flag}" if value else f"--no-{flag}")
+
+    jobs = getattr(args, "jobs", None)
+    if jobs is None:
+        configured_jobs = config_int(config, "CONFIG_JOBS", 0)
+        jobs = configured_jobs if configured_jobs > 0 else None
+    if jobs is not None:
+        out.extend(["--jobs", str(jobs)])
+    return out
+
+
+def plan_json_enabled(args, config):
+    if args.json is not None:
+        return args.json
+    return config_bool(config, "CONFIG_PLAN_JSON", False)
 
 
 def run(cmd):
@@ -51,33 +157,36 @@ def run(cmd):
 
 
 def command_list(args):
-    return run([str(BUILD), *common_build_args(args), "--list"])
+    config = parse_sdk_config()
+    return run([str(BUILD), *common_build_args(args, config), "--list"])
 
 
 def command_plan(args):
-    board = args.board or current_board()
+    config = parse_sdk_config()
+    board = args.board or current_board(config)
     cmd = [
         str(BUILD),
-        *common_build_args(args),
+        *common_build_args(args, config),
+        *build_component_args(args, config),
         board,
         "kernel",
         "--dry-run",
     ]
-    if args.json:
+    if plan_json_enabled(args, config):
         cmd.append("--json")
     return run(cmd)
 
 
 def command_kernel(args):
-    board = args.board or current_board()
+    config = parse_sdk_config()
+    board = args.board or current_board(config)
     return run(
         [
             str(BUILD),
-            *common_build_args(args),
+            *common_build_args(args, config),
+            *build_component_args(args, config),
             board,
             "kernel",
-            "--jobs",
-            str(args.jobs),
         ]
     )
 
@@ -95,11 +204,42 @@ def add_common(parser):
     parser.add_argument(
         "--discover-kernel",
         action="append",
-        default=[],
+        default=None,
         metavar="PATH",
-        help="discover board manifests from PATH/wuji/boards/*.yaml",
+        help="discover board manifests from PATH/wuji/boards/*.yaml; overrides CONFIG_DISCOVER_KERNEL",
     )
-    parser.add_argument("--kernel-dir", metavar="PATH", help="override selected board kernel_dir")
+    parser.add_argument(
+        "--kernel-dir",
+        metavar="PATH",
+        help="override selected board kernel_dir; overrides CONFIG_KERNEL_DIR",
+    )
+
+
+def add_build_options(parser):
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=None,
+        help="parallel make jobs; overrides CONFIG_JOBS",
+    )
+    parser.add_argument(
+        "--build-image",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="build kernel image target; overrides CONFIG_BUILD_IMAGE",
+    )
+    parser.add_argument(
+        "--build-dtbs",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="build device trees; overrides CONFIG_BUILD_DTBS",
+    )
+    parser.add_argument(
+        "--build-modules",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="build and install kernel modules; overrides CONFIG_BUILD_MODULES",
+    )
 
 
 def main(argv=None):
@@ -113,13 +253,19 @@ def main(argv=None):
     p_plan = sub.add_parser("plan", help="print kernel build plan; defaults to dry-run")
     p_plan.add_argument("board", nargs="?", help="board name; defaults to SDK .config selection")
     add_common(p_plan)
-    p_plan.add_argument("--json", action="store_true", help="print JSON plan")
+    add_build_options(p_plan)
+    p_plan.add_argument(
+        "--json",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="print JSON plan; overrides CONFIG_PLAN_JSON",
+    )
     p_plan.set_defaults(func=command_plan)
 
     p_kernel = sub.add_parser("kernel", help="build kernel, dtbs, and modules")
     p_kernel.add_argument("board", nargs="?", help="board name; defaults to SDK .config selection")
     add_common(p_kernel)
-    p_kernel.add_argument("--jobs", type=int, default=1, help="parallel make jobs")
+    add_build_options(p_kernel)
     p_kernel.set_defaults(func=command_kernel)
 
     p_current = sub.add_parser("current-board", help="print board selected by SDK .config")

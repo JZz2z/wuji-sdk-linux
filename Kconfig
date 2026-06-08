@@ -1,5 +1,7 @@
 mainmenu "Wuji SDK"
 
+menu "Target"
+
 choice
     prompt "Target board"
     default TARGET_RV1103_WUJI_PICO_PLUS
@@ -18,19 +20,53 @@ config TARGET_RK3588_WUJI_LUBANCAT_5V2
 
 endchoice
 
-config TOOLCHAIN_AUTO
-    bool "Auto select toolchain"
-    default y
+endmenu
 
-config BUILD_KERNEL
-    bool "Build kernel image"
+menu "Kernel source"
+
+config KERNEL_DIR
+    string "Kernel directory override (--kernel-dir)"
+    default ""
+    help
+      Override the kernel_dir from the selected board profile. Leave empty to
+      use the board YAML default.
+
+config DISCOVER_KERNEL
+    string "Kernel board discovery paths (--discover-kernel)"
+    default ""
+    help
+      Space-separated kernel paths to scan for wuji/boards/*.yaml or
+      Documentation/wuji/boards/*.yaml manifests.
+
+endmenu
+
+menu "Build options"
+
+config JOBS
+    int "Parallel build jobs (--jobs)"
+    default 0
+    range 0 4096
+    help
+      Number of parallel make jobs. Use 0 for the tool default.
+
+config BUILD_IMAGE
+    bool "Build kernel image (--build-image/--no-build-image)"
     default y
 
 config BUILD_DTBS
-    bool "Build device trees"
+    bool "Build device trees (--build-dtbs/--no-build-dtbs)"
     default y
 
 config BUILD_MODULES
-    bool "Build kernel modules"
+    bool "Build kernel modules (--build-modules/--no-build-modules)"
     default y
 
+endmenu
+
+menu "Plan output"
+
+config PLAN_JSON
+    bool "Print plan as JSON (--json/--no-json)"
+    default n
+
+endmenu

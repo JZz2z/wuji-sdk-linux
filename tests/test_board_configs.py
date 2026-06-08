@@ -4,11 +4,26 @@ import pathlib
 import subprocess
 import tempfile
 import unittest
+from contextlib import contextmanager
 
 
 SDK_ROOT = pathlib.Path(__file__).resolve().parents[1]
 BUILD = SDK_ROOT / "scripts" / "wujisdk-build"
 CLI = SDK_ROOT / "scripts" / "wujisdk"
+SDK_CONFIG = SDK_ROOT / ".config"
+
+
+@contextmanager
+def temporary_sdk_config(contents):
+    old_contents = SDK_CONFIG.read_text(encoding="utf-8") if SDK_CONFIG.exists() else None
+    SDK_CONFIG.write_text(contents, encoding="utf-8")
+    try:
+        yield
+    finally:
+        if old_contents is None:
+            SDK_CONFIG.unlink(missing_ok=True)
+        else:
+            SDK_CONFIG.write_text(old_contents, encoding="utf-8")
 
 
 class BoardConfigTests(unittest.TestCase):
@@ -123,6 +138,111 @@ class BoardConfigTests(unittest.TestCase):
             )
             plan = json.loads(plan_out)
             self.assertEqual(plan["kernel_dir"], str(pathlib.Path(td).resolve()))
+
+    def test_cli_reads_kconfig_defaults(self):
+        with tempfile.TemporaryDirectory() as td:
+            config = "\n".join(
+                [
+                    "CONFIG_TARGET_RK3576_WUJI_LUBANCAT_3IO=y",
+                    f'CONFIG_KERNEL_DIR="{td}"',
+                    'CONFIG_DISCOVER_KERNEL=""',
+                    "CONFIG_JOBS=7",
+                    "# CONFIG_BUILD_IMAGE is not set",
+                    "CONFIG_BUILD_DTBS=y",
+                    "# CONFIG_BUILD_MODULES is not set",
+                    "CONFIG_PLAN_JSON=y",
+                    "",
+                ]
+            )
+            with temporary_sdk_config(config):
+                out = subprocess.check_output([str(CLI), "plan"], text=True)
+
+            plan = json.loads(out)
+            self.assertEqual(plan["board"], "rk3576-wuji-lubancat-3io")
+            self.assertEqual(plan["kernel_dir"], td)
+            self.assertEqual(plan["jobs"], 7)
+            self.assertFalse(plan["build_image"])
+            self.assertTrue(plan["build_dtbs"])
+            self.assertFalse(plan["build_modules"])
+            self.assertEqual(plan["make_targets"], ["dtbs"])
+
+    def test_cli_overrides_kconfig_defaults(self):
+        with tempfile.TemporaryDirectory() as configured_kernel:
+            with tempfile.TemporaryDirectory() as cli_kernel:
+                config = "\n".join(
+                    [
+                        "CONFIG_TARGET_RV1103_WUJI_PICO_PLUS=y",
+                        f'CONFIG_KERNEL_DIR="{configured_kernel}"',
+                        "CONFIG_JOBS=2",
+                        "# CONFIG_BUILD_IMAGE is not set",
+                        "CONFIG_BUILD_DTBS=y",
+                        "# CONFIG_BUILD_MODULES is not set",
+                        "",
+                    ]
+                )
+                with temporary_sdk_config(config):
+                    out = subprocess.check_output(
+                        [
+                            str(CLI),
+                            "plan",
+                            "rk3588-wuji-lubancat-5v2",
+                            "--kernel-dir",
+                            cli_kernel,
+                            "--jobs",
+                            "3",
+                            "--build-image",
+                            "--no-build-dtbs",
+                            "--build-modules",
+                            "--json",
+                        ],
+                        text=True,
+                    )
+
+                plan = json.loads(out)
+                self.assertEqual(plan["board"], "rk3588-wuji-lubancat-5v2")
+                self.assertEqual(plan["kernel_dir"], cli_kernel)
+                self.assertEqual(plan["jobs"], 3)
+                self.assertTrue(plan["build_image"])
+                self.assertFalse(plan["build_dtbs"])
+                self.assertTrue(plan["build_modules"])
+                self.assertEqual(plan["make_targets"], [plan["image_target"], "modules"])
+
+    def test_kconfig_discover_kernel(self):
+        with tempfile.TemporaryDirectory() as td:
+            kernel = pathlib.Path(td)
+            board_dir = kernel / "wuji" / "boards"
+            board_dir.mkdir(parents=True)
+            (board_dir / "rv1106-wuji-menu.yaml").write_text(
+                "\n".join(
+                    [
+                        "board: rv1106-wuji-menu",
+                        "display_name: RV1106 Wuji Menu",
+                        "soc: rv1106",
+                        "kernel_family: rv11xx-5.10.160",
+                        "compiler: rv11xx-gcc830",
+                        "arch: arm",
+                        "defconfig: wuji_rv1106_menu_defconfig",
+                        "dts_dir: arch/arm/boot/dts/wuji",
+                        "dts: rv1106g-wuji-menu.dts",
+                        "dtb: rv1106g-wuji-menu.dtb",
+                        "image_target: zImage",
+                        "pack_mode: luckfox_boot_img",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            config = "\n".join(
+                [
+                    "CONFIG_TARGET_RV1106_WUJI_PICO_PRO_MAX=y",
+                    f'CONFIG_DISCOVER_KERNEL="{kernel}"',
+                    "",
+                ]
+            )
+            with temporary_sdk_config(config):
+                out = subprocess.check_output([str(CLI), "list"], text=True)
+
+            self.assertIn("rv1106-wuji-menu", out.splitlines())
 
 
 if __name__ == "__main__":

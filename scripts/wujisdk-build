@@ -162,7 +162,7 @@ def kernel_version(path):
         return "unknown"
 
 
-def build_plan(board, toolchain):
+def build_plan(board, toolchain, args):
     out_dir = SDK_ROOT / "out" / board["board"]
     build_dir = out_dir / "build"
     modules_dir = out_dir / "modules"
@@ -180,6 +180,13 @@ def build_plan(board, toolchain):
     compiler_resolved_gcc = resolve_compiler(toolchain)
     compiler_ready = bool(compiler_resolved_gcc)
     compiler_name = board.get("compiler", board.get("toolchain", ""))
+    make_targets = []
+    if args.build_image:
+        make_targets.append(board["image_target"])
+    if args.build_dtbs:
+        make_targets.append("dtbs")
+    if args.build_modules:
+        make_targets.append("modules")
 
     return {
         "board": board["board"],
@@ -208,6 +215,11 @@ def build_plan(board, toolchain):
         "dtb": board["dtb"],
         "dts_dir": board["dts_dir"],
         "image_target": board["image_target"],
+        "build_image": args.build_image,
+        "build_dtbs": args.build_dtbs,
+        "build_modules": args.build_modules,
+        "jobs": args.jobs,
+        "make_targets": make_targets,
         "pack_mode": board["pack_mode"],
         "deploy_ip": board.get("deploy_ip", ""),
         "out_dir": str(out_dir),
@@ -225,6 +237,8 @@ def validate_plan(plan, require_compiler):
         errors.append(f"missing kernel_dir: {plan['kernel_dir']}")
     if require_compiler and not plan["compiler_ready"]:
         errors.append(f"missing compiler gcc: {plan['compiler_gcc_configured']}")
+    if require_compiler and not plan["make_targets"]:
+        errors.append("no build target enabled")
     return errors
 
 
@@ -259,6 +273,11 @@ def print_plan(plan, as_json=False):
     print(f"DTB={plan['dtb']}")
     print(f"DTS_DIR={plan['dts_dir']}")
     print(f"IMAGE_TARGET={plan['image_target']}")
+    print(f"BUILD_IMAGE={str(plan['build_image']).lower()}")
+    print(f"BUILD_DTBS={str(plan['build_dtbs']).lower()}")
+    print(f"BUILD_MODULES={str(plan['build_modules']).lower()}")
+    print(f"JOBS={plan['jobs']}")
+    print(f"MAKE_TARGETS={' '.join(plan['make_targets'])}")
     print(f"PACK_MODE={plan['pack_mode']}")
     print(f"DEPLOY_IP={plan['deploy_ip']}")
     print(f"OUT_DIR={plan['out_dir']}")
@@ -299,11 +318,13 @@ def run_kernel_build(plan, jobs):
     ]
 
     subprocess.check_call(base + [plan["defconfig"]], env=env)
-    subprocess.check_call(base + [f"-j{jobs}", plan["image_target"], "dtbs", "modules"], env=env)
-    subprocess.check_call(
-        base + [f"INSTALL_MOD_PATH={plan['modules_install_dir']}", "modules_install"],
-        env=env,
-    )
+    if plan["make_targets"]:
+        subprocess.check_call(base + [f"-j{jobs}", *plan["make_targets"]], env=env)
+    if plan["build_modules"]:
+        subprocess.check_call(
+            base + [f"INSTALL_MOD_PATH={plan['modules_install_dir']}", "modules_install"],
+            env=env,
+        )
     write_manifest(plan)
 
 
@@ -327,6 +348,24 @@ def main(argv=None):
     parser.add_argument("--dry-run", action="store_true", help="Print build plan without building")
     parser.add_argument("--json", action="store_true", help="Print build plan as JSON")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    parser.add_argument(
+        "--build-image",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Build the board image_target",
+    )
+    parser.add_argument(
+        "--build-dtbs",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Build device tree blobs",
+    )
+    parser.add_argument(
+        "--build-modules",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Build and install kernel modules",
+    )
     args = parser.parse_args(argv)
 
     boards = load_boards(args.discover_kernel)
@@ -356,7 +395,7 @@ def main(argv=None):
         print(f"Unknown compiler {compiler} for {args.board}", file=sys.stderr)
         return 2
 
-    plan = build_plan(board, toolchains[compiler])
+    plan = build_plan(board, toolchains[compiler], args)
     errors = validate_plan(plan, require_compiler=not args.dry_run)
     if errors:
         for error in errors:

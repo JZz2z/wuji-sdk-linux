@@ -40,6 +40,8 @@ make menuconfig
 wujisdk list
 wujisdk plan rv1103-wuji-pico-plus
 wujisdk kernel rk3576-wuji-lubancat-3io --jobs 16
+wujisdk plan --kernel-dir /path/to/kernel --json
+wujisdk kernel --no-build-modules
 
 ./scripts/wujisdk list
 ./scripts/wujisdk plan rv1103-wuji-pico-plus
@@ -61,6 +63,20 @@ and `manifest.json`.
 installed. It writes `.config`; after that `make plan` and `make kernel` use the
 selected board if `BOARD=...` is not provided.
 
+CLI arguments override `.config`. If a CLI argument is omitted, the matching
+Kconfig value is used.
+
+| CLI / Make | Kconfig symbol | Meaning |
+| --- | --- | --- |
+| board argument / `BOARD=` | `CONFIG_TARGET_*` | Target board |
+| `--kernel-dir` / `KERNEL_DIR=` | `CONFIG_KERNEL_DIR` | Kernel tree override |
+| `--discover-kernel` / `DISCOVER_KERNEL=` | `CONFIG_DISCOVER_KERNEL` | Extra kernel trees to scan for board manifests |
+| `--jobs` / `JOBS=` | `CONFIG_JOBS` | Parallel make jobs; `0` means tool default |
+| `--build-image` / `BUILD_IMAGE=` | `CONFIG_BUILD_IMAGE` | Build kernel image target |
+| `--build-dtbs` / `BUILD_DTBS=` | `CONFIG_BUILD_DTBS` | Build DTBs |
+| `--build-modules` / `BUILD_MODULES=` | `CONFIG_BUILD_MODULES` | Build and install modules |
+| `--json` / `PLAN_JSON=` | `CONFIG_PLAN_JSON` | Print `plan` output as JSON |
+
 The dry-run output is the first acceptance contract. It must show the selected:
 
 - `ARCH`
@@ -70,6 +86,11 @@ The dry-run output is the first acceptance contract. It must show the selected:
 - `COMPILER_READY`
 - `DEFCONFIG`
 - `DTB`
+- `BUILD_IMAGE`
+- `BUILD_DTBS`
+- `BUILD_MODULES`
+- `JOBS`
+- `MAKE_TARGETS`
 - `IMAGE_TARGET`
 - `MODULES_INSTALL_DIR`
 - `PACK_MODE`
