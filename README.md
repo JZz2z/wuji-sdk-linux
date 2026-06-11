@@ -1,5 +1,7 @@
 # Wuji SDK
 
+[![CI](https://github.com/JZz2z/wuji-sdk-linux/actions/workflows/ci.yml/badge.svg)](https://github.com/JZz2z/wuji-sdk-linux/actions/workflows/ci.yml)
+
 Wuji SDK is the build orchestration layer for Wuji BSP kernels. It does not own
 kernel source or compiler binaries. It selects the correct board profile,
 compiler profile, kernel tree, defconfig, DTS, output paths, and packaging mode.
