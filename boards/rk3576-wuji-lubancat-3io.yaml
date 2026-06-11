@@ -2,7 +2,7 @@ board: rk3576-wuji-lubancat-3io
 display_name: RK3576 Wuji LubanCat 3IO
 soc: rk3576
 kernel_family: rk35xx-6.1.118
-kernel_dir: /home/jerry/lubancat-kernel-6.1.118
+kernel_dir: /home/jerry/wuji-kernel
 compiler: rk35xx-aarch64-gnu
 arch: arm64
 defconfig: wuji_rk3576_lubancat_3io_defconfig

@@ -2,7 +2,7 @@ board: rk3588-wuji-lubancat-5v2
 display_name: RK3588 Wuji LubanCat 5 V2
 soc: rk3588
 kernel_family: rk35xx-6.1.118
-kernel_dir: /home/jerry/lubancat-kernel-6.1.118
+kernel_dir: /home/jerry/wuji-kernel
 compiler: rk35xx-aarch64-gnu
 arch: arm64
 defconfig: wuji_rk3588_lubancat_5v2_defconfig
