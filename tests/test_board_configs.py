@@ -139,6 +139,25 @@ class BoardConfigTests(unittest.TestCase):
             plan = json.loads(plan_out)
             self.assertEqual(plan["kernel_dir"], str(pathlib.Path(td).resolve()))
 
+    def test_dry_run_allows_missing_kernel_dir(self):
+        missing = SDK_ROOT / "missing-kernel-for-dry-run"
+        self.assertFalse(missing.exists())
+        plan_out = subprocess.check_output(
+            [
+                str(BUILD),
+                "rk3576-wuji-lubancat-3io",
+                "kernel",
+                "--kernel-dir",
+                str(missing),
+                "--dry-run",
+                "--json",
+            ],
+            text=True,
+        )
+        plan = json.loads(plan_out)
+        self.assertEqual(plan["kernel_dir"], str(missing.resolve()))
+        self.assertEqual(plan["kernel_version"], "missing")
+
     def test_cli_reads_kconfig_defaults(self):
         with tempfile.TemporaryDirectory() as td:
             config = "\n".join(

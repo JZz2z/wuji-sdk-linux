@@ -58,8 +58,9 @@ wujisdk kernel --no-build-modules
 
 Daily use should prefer `make` or `wujisdk`. `scripts/wujisdk-build` is the
 lower-level executor kept for debugging and tests. `plan`/`--dry-run` is
-read-only and does not create `out/`; real `kernel` builds write build outputs
-and `manifest.json`.
+read-only, does not create `out/`, and can run before the kernel tree or
+compiler exists locally; real `kernel` builds validate inputs, write build
+outputs, and write `manifest.json`.
 
 `make menuconfig` opens the SDK-level Kconfig menu when `kconfiglib` is
 installed. It writes `.config`; after that `make plan` and `make kernel` use the

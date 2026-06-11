@@ -231,13 +231,13 @@ def build_plan(board, toolchain, args):
     }
 
 
-def validate_plan(plan, require_compiler):
+def validate_plan(plan, require_build_inputs):
     errors = []
-    if not pathlib.Path(plan["kernel_dir"]).is_dir():
+    if require_build_inputs and not pathlib.Path(plan["kernel_dir"]).is_dir():
         errors.append(f"missing kernel_dir: {plan['kernel_dir']}")
-    if require_compiler and not plan["compiler_ready"]:
+    if require_build_inputs and not plan["compiler_ready"]:
         errors.append(f"missing compiler gcc: {plan['compiler_gcc_configured']}")
-    if require_compiler and not plan["make_targets"]:
+    if require_build_inputs and not plan["make_targets"]:
         errors.append("no build target enabled")
     return errors
 
@@ -396,7 +396,7 @@ def main(argv=None):
         return 2
 
     plan = build_plan(board, toolchains[compiler], args)
-    errors = validate_plan(plan, require_compiler=not args.dry_run)
+    errors = validate_plan(plan, require_build_inputs=not args.dry_run)
     if errors:
         for error in errors:
             print(f"ERROR: {error}", file=sys.stderr)
